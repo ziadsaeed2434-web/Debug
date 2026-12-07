@@ -28,8 +28,8 @@ static NSUUID *generateRandomUUID(void) {
 
 // دالة لتوليد عنوان IP عشوائي جديد في كل استدعاء
 static NSString *generateRandomIP(void) {
-    int thirdOctet = arc4random_uniform(256);
-    int fourthOctet = arc4random_uniform(256);
+    int thirdOctet = (int)arc4random_uniform(256);
+    int fourthOctet = (int)arc4random_uniform(256);
     return [NSString stringWithFormat:@"190.87.%d.%d", thirdOctet, fourthOctet];
 }
 
@@ -215,7 +215,7 @@ static void wipeAllAppData(void) {
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification * _Nonnull note) {
+                                                  usingBlock:^(NSNotification *note) {
         wipeAllAppData();
     }];
 }
@@ -286,8 +286,8 @@ static void wipeAllAppData(void) {
 }
 
 + (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration
-                                  delegate:(nullable id<NSURLSessionDelegate>)delegate
-                             delegateQueue:(nullable NSOperationQueue *)queue {
+                                  delegate:(id<NSURLSessionDelegate>)delegate
+                             delegateQueue:(NSOperationQueue *)queue {
     injectIPHeadersIntoConfiguration(configuration);
     return %orig(configuration, delegate, queue);
 }
@@ -297,9 +297,9 @@ static void wipeAllAppData(void) {
 }
 
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
-                             completionHandler:(void (^)(NSData * _Nullable data,
-                                                         NSURLResponse * _Nullable response,
-                                                         NSError * _Nullable error))completionHandler {
+                             completionHandler:(void (^)(NSData *data,
+                                                         NSURLResponse *response,
+                                                         NSError *error))completionHandler {
     return %orig(modifyRequest(request), completionHandler);
 }
 
@@ -309,9 +309,9 @@ static void wipeAllAppData(void) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromData:(NSData *)bodyData
-                                completionHandler:(void (^)(NSData * _Nullable data,
-                                                            NSURLResponse * _Nullable response,
-                                                            NSError * _Nullable error))completionHandler {
+                                completionHandler:(void (^)(NSData *data,
+                                                            NSURLResponse *response,
+                                                            NSError *error))completionHandler {
     return %orig(modifyRequest(request), bodyData, completionHandler);
 }
 
@@ -321,9 +321,9 @@ static void wipeAllAppData(void) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromFile:(NSURL *)fileURL
-                                completionHandler:(void (^)(NSData * _Nullable data,
-                                                            NSURLResponse * _Nullable response,
-                                                            NSError * _Nullable error))completionHandler {
+                                completionHandler:(void (^)(NSData *data,
+                                                            NSURLResponse *response,
+                                                            NSError *error))completionHandler {
     return %orig(modifyRequest(request), fileURL, completionHandler);
 }
 
@@ -332,9 +332,9 @@ static void wipeAllAppData(void) {
 }
 
 - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request
-                                           completionHandler:(void (^)(NSURL * _Nullable location,
-                                                                       NSURLResponse * _Nullable response,
-                                                                       NSError * _Nullable error))completionHandler {
+                                           completionHandler:(void (^)(NSURL *location,
+                                                                       NSURLResponse *response,
+                                                                       NSError *error))completionHandler {
     return %orig(modifyRequest(request), completionHandler);
 }
 
