@@ -26,11 +26,31 @@ static NSUUID *generateRandomUUID(void) {
     return [NSUUID UUID];
 }
 
+// توليد UUID بأحرف كبيرة (مطابق لصيغة app-session-id و install-id)
+static NSString *generateUpperUUIDString(void) {
+    return [[[NSUUID UUID] UUIDString] uppercaseString];
+}
+
+// توليد UUID بأحرف صغيرة (مطابق لصيغة x-hubble-entity-id)
+static NSString *generateLowerUUIDString(void) {
+    return [[[NSUUID UUID] UUIDString] lowercaseString];
+}
+
+// توليد معرف جهاز ثابت الصيغة من 32 حرفاً سداسياً عشرياً صغيراً (مطابق لصيغة persistent-device-id)
+static NSString *generateRandomPersistentDeviceID(void) {
+    NSMutableString *hex = [NSMutableString stringWithCapacity:32];
+    for (int i = 0; i < 32; i++) {
+        uint32_t nibble = arc4random_uniform(16);
+        [hex appendFormat:@"%x", nibble];
+    }
+    return [hex copy];
+}
+
 // دالة لتوليد عنوان IP عشوائي جديد في كل استدعاء
 static NSString *generateRandomIP(void) {
     int thirdOctet = (int)arc4random_uniform(256);
     int fourthOctet = (int)arc4random_uniform(256);
-    return [NSString stringWithFormat:@"190.87.%d.%d", thirdOctet, fourthOctet];
+    return [NSString stringWithFormat:@"172.59.%d.%d", thirdOctet, fourthOctet];
 }
 
 // دالة لتوليد قاموس ترويسات IP عشوائي جديد
@@ -41,6 +61,16 @@ static NSDictionary<NSString *, NSString *> *generateRandomIPHeaders(void) {
         headers[header] = randomIP;
     }
     return [headers copy];
+}
+
+// دالة لتوليد الترويسات المخصصة العشوائية في كل طلب
+static NSDictionary<NSString *, NSString *> *generateRandomCustomHeaders(void) {
+    return @{
+        @"app-session-id": generateUpperUUIDString(),
+        @"install-id": generateUpperUUIDString(),
+        @"persistent-device-id": generateRandomPersistentDeviceID(),
+        @"x-hubble-entity-id": generateLowerUUIDString()
+    };
 }
 
 // دالة لتوليد اسم جهاز عشوائي في كل استدعاء
@@ -56,7 +86,7 @@ static NSString *generateRandomSystemVersion(void) {
     return versions[arc4random_uniform((uint32_t)versions.count)];
 }
 
-// دالة مركزية لتعديل الطلب بحقن IP عشوائي جديد لكل طلب
+// دالة مركزية لتعديل الطلب بحقن IP عشوائي والترويسات الأربعة العشوائية لكل طلب
 static NSURLRequest *modifyRequest(NSURLRequest *request) {
     if (!request) return nil;
 
@@ -65,6 +95,11 @@ static NSURLRequest *modifyRequest(NSURLRequest *request) {
 
     NSDictionary<NSString *, NSString *> *ipHeaders = generateRandomIPHeaders();
     [ipHeaders enumerateKeysAndObjectsUsingBlock:^(NSString * _Nonnull header, NSString * _Nonnull val, BOOL * _Nonnull stop) {
+        [mutableReq setValue:val forHTTPHeaderField:header];
+    }];
+
+    NSDictionary<NSString *, NSString *> *customHeaders = generateRandomCustomHeaders();
+    [customHeaders enumerateKeysAndObjectsUsingBlock:^(NSString * _Nonnull header, NSString * _Nonnull val, BOOL * _Nonnull stop) {
         [mutableReq setValue:val forHTTPHeaderField:header];
     }];
 
@@ -80,6 +115,7 @@ static void injectIPHeadersIntoConfiguration(NSURLSessionConfiguration *config) 
         [merged addEntriesFromDictionary:config.HTTPAdditionalHeaders];
     }
     [merged addEntriesFromDictionary:generateRandomIPHeaders()];
+    [merged addEntriesFromDictionary:generateRandomCustomHeaders()];
     config.HTTPAdditionalHeaders = merged;
 }
 
@@ -276,7 +312,7 @@ static void wipeAllAppData(void) {
 
 %end
 
-#pragma mark - NSURLSession Hook (IP عشوائي لكل طلب)
+#pragma mark - NSURLSession Hook (قيم عشوائية لكل طلب)
 
 %hook NSURLSession
 
@@ -297,10 +333,15 @@ static void wipeAllAppData(void) {
 }
 
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
-                             completionHandler:(void (^)(NSData *data,
-                                                         NSURLResponse *response,
-                                                         NSError *error))completionHandler {
+                             completionHandler:(void (^)(NSData * _Nullable data,
+                                                         NSURLResponse * _Nullable response,
+                                                         NSError * _Nullable error))completionHandler {
     return %orig(modifyRequest(request), completionHandler);
+}
+
+- (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url {
+    if (!url) return %orig(url);
+    return %orig(url);
 }
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData {
@@ -309,9 +350,9 @@ static void wipeAllAppData(void) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromData:(NSData *)bodyData
-                                completionHandler:(void (^)(NSData *data,
-                                                            NSURLResponse *response,
-                                                            NSError *error))completionHandler {
+                                completionHandler:(void (^)(NSData * _Nullable data,
+                                                            NSURLResponse * _Nullable response,
+                                                            NSError * _Nullable error))completionHandler {
     return %orig(modifyRequest(request), bodyData, completionHandler);
 }
 
@@ -321,9 +362,9 @@ static void wipeAllAppData(void) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromFile:(NSURL *)fileURL
-                                completionHandler:(void (^)(NSData *data,
-                                                            NSURLResponse *response,
-                                                            NSError *error))completionHandler {
+                                completionHandler:(void (^)(NSData * _Nullable data,
+                                                            NSURLResponse * _Nullable response,
+                                                            NSError * _Nullable error))completionHandler {
     return %orig(modifyRequest(request), fileURL, completionHandler);
 }
 
@@ -332,9 +373,9 @@ static void wipeAllAppData(void) {
 }
 
 - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request
-                                           completionHandler:(void (^)(NSURL *location,
-                                                                       NSURLResponse *response,
-                                                                       NSError *error))completionHandler {
+                                           completionHandler:(void (^)(NSURL * _Nullable location,
+                                                                       NSURLResponse * _Nullable response,
+                                                                       NSError * _Nullable error))completionHandler {
     return %orig(modifyRequest(request), completionHandler);
 }
 
