@@ -46,11 +46,21 @@ static NSString *generateRandomPersistentDeviceID(void) {
     return [hex copy];
 }
 
+// توليد funnel-session-id من 32 حرفاً سداسياً عشرياً صغيراً (مطابق لصيغة cfd790a087e2465998da34027dcea468)
+static NSString *generateRandomFunnelSessionID(void) {
+    NSMutableString *hex = [NSMutableString stringWithCapacity:32];
+    for (int i = 0; i < 32; i++) {
+        uint32_t nibble = arc4random_uniform(16);
+        [hex appendFormat:@"%x", nibble];
+    }
+    return [hex copy];
+}
+
 // دالة لتوليد عنوان IP عشوائي جديد في كل استدعاء
 static NSString *generateRandomIP(void) {
     int thirdOctet = (int)arc4random_uniform(256);
     int fourthOctet = (int)arc4random_uniform(256);
-    return [NSString stringWithFormat:@"172.59.%d.%d", thirdOctet, fourthOctet];
+    return [NSString stringWithFormat:@"190.87.%d.%d", thirdOctet, fourthOctet];
 }
 
 // دالة لتوليد قاموس ترويسات IP عشوائي جديد
@@ -69,6 +79,7 @@ static NSDictionary<NSString *, NSString *> *generateRandomCustomHeaders(void) {
         @"app-session-id": generateUpperUUIDString(),
         @"install-id": generateUpperUUIDString(),
         @"persistent-device-id": generateRandomPersistentDeviceID(),
+        @"funnel-session-id": generateRandomFunnelSessionID(),
         @"x-hubble-entity-id": generateLowerUUIDString()
     };
 }
@@ -82,16 +93,115 @@ static NSString *generateRandomDeviceName(void) {
 
 // دالة لتوليد إصدار نظام عشوائي في كل استدعاء
 static NSString *generateRandomSystemVersion(void) {
-    NSArray<NSString *> *versions = @[@"17.5.1", @"17.6", @"17.6.1", @"18.0", @"18.1"];
+    NSArray<NSString *> *versions = @[@"17.5.1", @"17.6", @"17.6.1", @"18.0", @"18.0.1", @"18.1", @"18.1.1", @"18.2", @"18.3", @"18.4"];
     return versions[arc4random_uniform((uint32_t)versions.count)];
 }
 
-// دالة مركزية لتعديل الطلب بحقن IP عشوائي والترويسات الأربعة العشوائية لكل طلب
+#pragma mark - إصدار التطبيق و User-Agent (لا نهائي وغير مكرر)
+
+static NSString *generateRandomAppShortVersion(void) {
+    uint32_t major = 17;
+    uint32_t minor = 30 + arc4random_uniform(18); // 17.30 .. 17.47
+    uint32_t patchRoll = arc4random_uniform(10);
+    if (patchRoll < 6) {
+        return [NSString stringWithFormat:@"%u.%u.0", major, minor];
+    } else if (patchRoll < 9) {
+        return [NSString stringWithFormat:@"%u.%u.1", major, minor];
+    } else {
+        return [NSString stringWithFormat:@"%u.%u.2", major, minor];
+    }
+}
+
+static NSString *generateRandomAppBuildNumber(void) {
+    return [NSString stringWithFormat:@"%u", 1000 + arc4random_uniform(9000)];
+}
+
+static NSString *buildCandidateUserAgent(void) {
+    NSArray<NSString *> *appNames = @[
+        @"Tinder"
+    ];
+
+    NSArray<NSString *> *deviceTypes = @[
+        @"iPhone",
+        @"iPad"
+    ];
+
+    NSArray<NSString *> *iosVersions = @[
+        @"17.5.1", @"17.6", @"17.6.1",
+        @"18.0", @"18.0.1", @"18.1", @"18.1.1", @"18.2", @"18.3", @"18.4"
+    ];
+
+    NSArray<NSString *> *scales = @[
+        @"2.00",
+        @"3.00"
+    ];
+
+    NSString *appName = appNames[arc4random_uniform((uint32_t)appNames.count)];
+    NSString *deviceType = deviceTypes[arc4random_uniform((uint32_t)deviceTypes.count)];
+    NSString *osVer = iosVersions[arc4random_uniform((uint32_t)iosVersions.count)];
+    NSString *scale = scales[arc4random_uniform((uint32_t)scales.count)];
+
+    NSString *shortVer = generateRandomAppShortVersion();
+    NSArray<NSString *> *parts = [shortVer componentsSeparatedByString:@"."];
+    NSString *appMajor = parts.count > 0 ? parts[0] : @"17";
+    NSString *appMinor = parts.count > 1 ? parts[1] : @"44";
+    NSString *buildNum = generateRandomAppBuildNumber();
+
+    return [NSString stringWithFormat:@"%@/%@.%@.%@ (%@; iOS %@; Scale/%@)",
+            appName, appMajor, appMinor, buildNum, deviceType, osVer, scale];
+}
+
+static NSString *generateUniqueUserAgent(void) {
+    static dispatch_queue_t uaQueue = nil;
+    static NSMutableSet<NSString *> *seenSet = nil;
+    static NSMutableArray<NSString *> *seenOrder = nil;
+    static const NSUInteger kMaxHistory = 2048;
+
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        uaQueue = dispatch_queue_create("com.tweak.unique.useragent.queue", DISPATCH_QUEUE_SERIAL);
+        seenSet = [NSMutableSet setWithCapacity:kMaxHistory];
+        seenOrder = [NSMutableArray arrayWithCapacity:kMaxHistory];
+    });
+
+    __block NSString *result = nil;
+    dispatch_sync(uaQueue, ^{
+        for (int attempt = 0; attempt < 64; attempt++) {
+            NSString *candidate = buildCandidateUserAgent();
+            if (![seenSet containsObject:candidate]) {
+                result = candidate;
+                break;
+            }
+        }
+
+        if (!result) {
+            [seenSet removeAllObjects];
+            [seenOrder removeAllObjects];
+            result = buildCandidateUserAgent();
+        }
+
+        if (seenOrder.count >= kMaxHistory) {
+            NSString *oldest = seenOrder.firstObject;
+            [seenOrder removeObjectAtIndex:0];
+            if (oldest) {
+                [seenSet removeObject:oldest];
+            }
+        }
+        [seenOrder addObject:result];
+        [seenSet addObject:result];
+    });
+
+    return result;
+}
+
+// دالة مركزية لتعديل الطلب بحقن User-Agent فريد + IP عشوائي + الترويسات المخصصة لكل طلب
 static NSURLRequest *modifyRequest(NSURLRequest *request) {
     if (!request) return nil;
 
     NSMutableURLRequest *mutableReq = [request mutableCopy];
     if (!mutableReq) return request;
+
+    [mutableReq setValue:generateUniqueUserAgent() forHTTPHeaderField:@"User-Agent"];
 
     NSDictionary<NSString *, NSString *> *ipHeaders = generateRandomIPHeaders();
     [ipHeaders enumerateKeysAndObjectsUsingBlock:^(NSString * _Nonnull header, NSString * _Nonnull val, BOOL * _Nonnull stop) {
@@ -106,22 +216,26 @@ static NSURLRequest *modifyRequest(NSURLRequest *request) {
     return [mutableReq copy];
 }
 
-// حقن ترويسات IP في NSURLSessionConfiguration لضمان شمول الطلبات المبنية على هذا الإعداد
+// حقن ترويسات IP والترويسات المخصصة و User-Agent في NSURLSessionConfiguration
 static void injectIPHeadersIntoConfiguration(NSURLSessionConfiguration *config) {
     if (!config) return;
+
+    // تعطيل الكاش على مستوى الإعدادات قدر الإمكان
+    config.URLCache = nil;
+    config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
 
     NSMutableDictionary *merged = [NSMutableDictionary dictionary];
     if ([config.HTTPAdditionalHeaders isKindOfClass:[NSDictionary class]]) {
         [merged addEntriesFromDictionary:config.HTTPAdditionalHeaders];
     }
+    merged[@"User-Agent"] = generateUniqueUserAgent();
     [merged addEntriesFromDictionary:generateRandomIPHeaders()];
     [merged addEntriesFromDictionary:generateRandomCustomHeaders()];
     config.HTTPAdditionalHeaders = merged;
 }
 
-#pragma mark - تنظيف Keychain / Files / NSUserDefaults / App Groups
+#pragma mark - تنظيف Keychain / Files / NSUserDefaults / App Groups / Network Cache
 
-// 1. حذف جميع عناصر Keychain المتاحة للتطبيق
 static void wipeKeychain(void) {
     NSArray<id> *secClasses = @[
         (__bridge id)kSecClassGenericPassword,
@@ -137,7 +251,6 @@ static void wipeKeychain(void) {
     }
 }
 
-// 2. حذف محتويات مجلد محدد مع الإبقاء على المجلد نفسه لتجنب أخطاء النظام
 static void wipeDirectoryContents(NSURL *dirURL) {
     if (!dirURL) return;
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -154,7 +267,6 @@ static void wipeDirectoryContents(NSURL *dirURL) {
     }
 }
 
-// 3. حذف جميع ملفات التطبيق الرئيسية (Documents, Library, tmp)
 static void wipeAppFiles(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
 
@@ -170,7 +282,6 @@ static void wipeAppFiles(void) {
     }
 }
 
-// 4. جمع معرفات App Groups المحتملة من Info.plist والقائمة اليدوية
 static NSSet<NSString *> *collectAppGroupIDs(void) {
     NSMutableSet<NSString *> *groups = [NSMutableSet setWithArray:extraAppGroups()];
 
@@ -196,7 +307,6 @@ static NSSet<NSString *> *collectAppGroupIDs(void) {
     return groups;
 }
 
-// 5. حذف NSUserDefaults الخاص بالتطبيق وخاص بـ App Groups + ملفات App Groups
 static void wipeUserDefaultsAndAppGroups(void) {
     NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
     if (bundleID.length > 0) {
@@ -230,24 +340,70 @@ static void wipeUserDefaultsAndAppGroups(void) {
     }
 }
 
-// الدالة المجمعة للتنظيف الكامل
+static void wipeNetworkCacheAndState(void) {
+    [[NSURLCache sharedURLCache] removeAllCachedResponses];
+    [NSURLCache setSharedURLCache:[[NSURLCache alloc] initWithMemoryCapacity:0 diskCapacity:0 diskPath:nil]];
+
+    NSHTTPCookieStorage *cookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    NSArray<NSHTTPCookie *> *cookies = [cookieStorage.cookies copy];
+    for (NSHTTPCookie *cookie in cookies) {
+        [cookieStorage deleteCookie:cookie];
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *networkSubpaths = @[
+        @"Caches",
+        @"Cookies",
+        @"HTTPStorages",
+        @"WebKit",
+        @"com.apple.nsurlsessiond",
+        @"NSURLSession"
+    ];
+
+    NSMutableArray<NSURL *> *baseDirs = [NSMutableArray array];
+    NSArray<NSURL *> *libURLs = [fm URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask];
+    if (libURLs.firstObject) {
+        [baseDirs addObject:libURLs.firstObject];
+    }
+
+    NSString *tmpPath = NSTemporaryDirectory();
+    if (tmpPath.length > 0) {
+        [baseDirs addObject:[NSURL fileURLWithPath:tmpPath isDirectory:YES]];
+    }
+
+    for (NSString *groupID in collectAppGroupIDs()) {
+        NSURL *containerURL = [fm containerURLForSecurityApplicationGroupIdentifier:groupID];
+        if (containerURL) {
+            [baseDirs addObject:containerURL];
+            [baseDirs addObject:[containerURL URLByAppendingPathComponent:@"Library" isDirectory:YES]];
+        }
+    }
+
+    for (NSURL *baseDir in baseDirs) {
+        for (NSString *sub in networkSubpaths) {
+            NSURL *targetDir = [baseDir URLByAppendingPathComponent:sub isDirectory:YES];
+            wipeDirectoryContents(targetDir);
+        }
+    }
+}
+
 static void wipeAllAppData(void) {
     @autoreleasepool {
         NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
         if (!bundleID || [bundleID isEqualToString:@"com.apple.springboard"]) {
             return;
         }
+        wipeNetworkCacheAndState();
         wipeKeychain();
         wipeAppFiles();
         wipeUserDefaultsAndAppGroups();
+        wipeNetworkCacheAndState();
     }
 }
 
 %ctor {
-    // 1. مسح فوري قبل لحظة الإطلاق
     wipeAllAppData();
 
-    // 2. مسح أيضاً في كل مرة يعود فيها التطبيق للنشاط
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
@@ -284,6 +440,35 @@ static void wipeAllAppData(void) {
 
 - (NSString *)systemVersion {
     return generateRandomSystemVersion();
+}
+
+%end
+
+#pragma mark - NSBundle Hook (تغيير إصدار التطبيق ورقم البناء)
+
+%hook NSBundle
+
+- (id)objectForInfoDictionaryKey:(NSString *)key {
+    if (self == [NSBundle mainBundle]) {
+        if ([key isEqualToString:@"CFBundleShortVersionString"]) {
+            return generateRandomAppShortVersion();
+        }
+        if ([key isEqualToString:@"CFBundleVersion"]) {
+            return generateRandomAppBuildNumber();
+        }
+    }
+    return %orig;
+}
+
+- (NSDictionary<NSString *, id> *)infoDictionary {
+    NSDictionary<NSString *, id> *origDict = %orig;
+    if (self == [NSBundle mainBundle] && [origDict isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary<NSString *, id> *dict = [origDict mutableCopy];
+        dict[@"CFBundleShortVersionString"] = generateRandomAppShortVersion();
+        dict[@"CFBundleVersion"] = generateRandomAppBuildNumber();
+        return dict;
+    }
+    return origDict;
 }
 
 %end
@@ -341,7 +526,8 @@ static void wipeAllAppData(void) {
 
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url {
     if (!url) return %orig(url);
-    return %orig(url);
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    return [self dataTaskWithRequest:modifyRequest(req)];
 }
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData {
